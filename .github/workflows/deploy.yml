@@ -1,0 +1,108 @@
+
+name: Spring Boot CI/CD
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+concurrency:
+  group: production-deployment
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build and Test
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+
+      - name: Setup Java
+        uses: actions/setup-java@v4
+        with:
+          java-version: '21'
+          distribution: temurin
+          cache: maven
+
+      - name: Build application
+        run: |
+          chmod +x mvnw
+          ./mvnw clean package
+
+      - name: Upload JAR
+        if: github.event_name == 'push'
+        uses: actions/upload-artifact@v4
+        with:
+          name: springboot-app
+          path: target/*.jar
+          if-no-files-found: error
+
+  deploy:
+    name: Deploy to Rocky Linux
+    needs: build
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Download JAR
+        uses: actions/download-artifact@v4
+        with:
+          name: springboot-app
+          path: artifact
+
+      - name: Configure SSH
+        env:
+          SSH_PRIVATE_KEY: ${{ secrets.SSH_PRIVATE_KEY }}
+          KNOWN_HOSTS: ${{ secrets.KNOWN_HOSTS }}
+        run: |
+          mkdir -p ~/.ssh
+          chmod 700 ~/.ssh
+          printf '%s\n' "$SSH_PRIVATE_KEY" > ~/.ssh/id_ed25519
+          chmod 600 ~/.ssh/id_ed25519
+          printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
+          chmod 600 ~/.ssh/known_hosts
+
+      - name: Transfer JAR
+        env:
+          SERVER: ${{ secrets.SERVER_HOST }}
+          USER: ${{ secrets.SERVER_USER }}
+          PORT: ${{ secrets.SERVER_PORT }}
+        run: |
+          JAR=$(find artifact -maxdepth 1 -name '*.jar' | head -n 1)
+          test -n "$JAR"
+          scp -P "$PORT" "$JAR" \
+            "$USER@$SERVER:/tmp/app.jar.new"
+
+      - name: Deploy application
+        env:
+          SERVER: ${{ secrets.SERVER_HOST }}
+          USER: ${{ secrets.SERVER_USER }}
+          PORT: ${{ secrets.SERVER_PORT }}
+        run: |
+          ssh -p "$PORT" "$USER@$SERVER" 'bash -s' <<'EOF'
+            set -e
+
+            APP_DIR="/opt/myapp"
+
+            sudo install -o myapp -g myapp \
+              /tmp/app.jar.new "$APP_DIR/app.jar.new"
+
+            sudo mv "$APP_DIR/app.jar.new" "$APP_DIR/app.jar"
+
+            sudo systemctl restart myapp
+
+            sleep 10
+
+            curl --fail --silent \
+              http://127.0.0.1:8080/actuator/health
+
+            echo "Deployment successful"
+          EOF
