@@ -50,7 +50,7 @@ jobs:
     name: Deploy to Staging Server
     needs: build
     if: github.event_name == 'push' && github.ref == 'refs/heads/staging'
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, linux, x64]
 
     steps:
       - name: Download JAR
@@ -59,51 +59,29 @@ jobs:
           name: springboot-staging-app
           path: artifact
 
-      - name: Configure SSH
-        env:
-          SSH_PRIVATE_KEY: ${{ secrets.STAGING_SSH_PRIVATE_KEY }}
-          KNOWN_HOSTS: ${{ secrets.STAGING_KNOWN_HOSTS }}
+      - name: Deploy staging application
         run: |
-          mkdir -p ~/.ssh
-          chmod 700 ~/.ssh
-          printf '%s\n' "$SSH_PRIVATE_KEY" > ~/.ssh/id_ed25519
-          chmod 600 ~/.ssh/id_ed25519
-          printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
-          chmod 600 ~/.ssh/known_hosts
+          set -e
 
-      - name: Transfer JAR
-        env:
-          SERVER: ${{ secrets.STAGING_SERVER_HOST }}
-          USER: ${{ secrets.STAGING_SERVER_USER }}
-          PORT: ${{ secrets.STAGING_SERVER_PORT }}
-        run: |
+          APP_DIR="/opt/myapp-staging"
+
           JAR=$(find artifact -maxdepth 1 -name '*.jar' | head -n 1)
-          test -n "$JAR"
-          scp -P "$PORT" "$JAR" \
-            "$USER@$SERVER:/tmp/app.jar.new"
 
-      - name: Deploy application
-        env:
-          SERVER: ${{ secrets.STAGING_SERVER_HOST }}
-          USER: ${{ secrets.STAGING_SERVER_USER }}
-          PORT: ${{ secrets.STAGING_SERVER_PORT }}
-        run: |
-          ssh -p "$PORT" "$USER@$SERVER" 'bash -s' <<'EOF'
-            set -e
+          if [ -z "$JAR" ]; then
+            echo "ERROR: Application JAR not found"
+            exit 1
+          fi
 
-            APP_DIR="/opt/myapp-staging"
+          sudo install -o myapp -g myapp \
+            "$JAR" "$APP_DIR/app.jar.new"
 
-            sudo install -o myapp -g myapp \
-              /tmp/app.jar.new "$APP_DIR/app.jar.new"
+          sudo mv "$APP_DIR/app.jar.new" "$APP_DIR/app.jar"
 
-            sudo mv "$APP_DIR/app.jar.new" "$APP_DIR/app.jar"
+          sudo systemctl restart myapp-staging
 
-            sudo systemctl restart myapp-staging
+          sleep 10
 
-            sleep 10
+          curl --fail --silent \
+            http://127.0.0.1:8081/actuator/health
 
-            curl --fail --silent \
-              http://127.0.0.1:8081/actuator/health
-
-            echo "Staging deployment successful"
-          EOF
+          echo "Staging deployment successful"
