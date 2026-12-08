@@ -1,22 +1,22 @@
 server:
-  port: 8080
+  port: 8081
 
 spring:
   application:
     name: CI-CD-Git-Actions
 
-  datasource:
-   url: jdbc:postgresql://localhost:5432/saga_db
-   username: postgres
-   password: 
-   driver-class-name: org.postgresql.Driver
-  jpa:
-   hibernate:
-     ddl-auto: update
-   show-sql: true
-   properties:
-     hibernate:
-       format_sql: true
+#  datasource:
+#   url: jdbc:postgresql://localhost:5432/saga_db
+#   username: postgres
+#   password: 
+#   driver-class-name: org.postgresql.Driver
+#  jpa:
+#   hibernate:
+#     ddl-auto: update
+#   show-sql: true
+#   properties:
+#     hibernate:
+#       format_sql: true
 
 management:
   endpoints:

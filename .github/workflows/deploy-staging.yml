@@ -1,0 +1,86 @@
+
+name: Spring Boot Staging CI/CD
+
+on:
+  push:
+    branches:
+      - staging
+  pull_request:
+    branches:
+      - staging
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: staging-deployment
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build and Test
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+
+      - name: Setup Java
+        uses: actions/setup-java@v4
+        with:
+          java-version: '21'
+          distribution: temurin
+          cache: maven
+
+      - name: Build application
+        run: |
+          chmod +x mvnw
+          ./mvnw clean package
+
+      - name: Upload JAR
+        if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+        uses: actions/upload-artifact@v4
+        with:
+          name: springboot-staging-app
+          path: target/*.jar
+          if-no-files-found: error
+
+  
+  deploy:
+    name: Deploy to Staging Server
+    needs: build
+    if: github.event_name == 'push' && github.ref == 'refs/heads/staging'
+    runs-on: [self-hosted, linux, x64]
+
+    steps:
+      - name: Download JAR
+        uses: actions/download-artifact@v4
+        with:
+          name: springboot-staging-app
+          path: artifact
+
+      - name: Deploy staging application
+        run: |
+          set -e
+
+          APP_DIR="/opt/myapp-staging"
+
+          JAR=$(find artifact -maxdepth 1 -name '*.jar' | head -n 1)
+
+          test -n "$JAR"
+
+          sudo install -o myapp -g myapp \
+            "$JAR" "$APP_DIR/app.jar.new"
+
+          sudo mv "$APP_DIR/app.jar.new" "$APP_DIR/app.jar"
+
+          sudo systemctl restart myapp-staging
+
+          sleep 10
+
+          curl --fail --silent \
+            http://127.0.0.1:8081/actuator/health
+
+          echo "Staging deployment successful"
+
