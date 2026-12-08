@@ -1,0 +1,109 @@
+
+name: Spring Boot Staging CI/CD
+
+on:
+  push:
+    branches:
+      - staging
+  pull_request:
+    branches:
+      - staging
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: staging-deployment
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build and Test
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+
+      - name: Setup Java
+        uses: actions/setup-java@v4
+        with:
+          java-version: '21'
+          distribution: temurin
+          cache: maven
+
+      - name: Build application
+        run: |
+          chmod +x mvnw
+          ./mvnw clean package
+
+      - name: Upload JAR
+        if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+        uses: actions/upload-artifact@v4
+        with:
+          name: springboot-staging-app
+          path: target/*.jar
+          if-no-files-found: error
+
+  deploy:
+    name: Deploy to Staging Server
+    needs: build
+    if: github.event_name == 'push' && github.ref == 'refs/heads/staging'
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Download JAR
+        uses: actions/download-artifact@v4
+        with:
+          name: springboot-staging-app
+          path: artifact
+
+      - name: Configure SSH
+        env:
+          SSH_PRIVATE_KEY: ${{ secrets.STAGING_SSH_PRIVATE_KEY }}
+          KNOWN_HOSTS: ${{ secrets.STAGING_KNOWN_HOSTS }}
+        run: |
+          mkdir -p ~/.ssh
+          chmod 700 ~/.ssh
+          printf '%s\n' "$SSH_PRIVATE_KEY" > ~/.ssh/id_ed25519
+          chmod 600 ~/.ssh/id_ed25519
+          printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
+          chmod 600 ~/.ssh/known_hosts
+
+      - name: Transfer JAR
+        env:
+          SERVER: ${{ secrets.STAGING_SERVER_HOST }}
+          USER: ${{ secrets.STAGING_SERVER_USER }}
+          PORT: ${{ secrets.STAGING_SERVER_PORT }}
+        run: |
+          JAR=$(find artifact -maxdepth 1 -name '*.jar' | head -n 1)
+          test -n "$JAR"
+          scp -P "$PORT" "$JAR" \
+            "$USER@$SERVER:/tmp/app.jar.new"
+
+      - name: Deploy application
+        env:
+          SERVER: ${{ secrets.STAGING_SERVER_HOST }}
+          USER: ${{ secrets.STAGING_SERVER_USER }}
+          PORT: ${{ secrets.STAGING_SERVER_PORT }}
+        run: |
+          ssh -p "$PORT" "$USER@$SERVER" 'bash -s' <<'EOF'
+            set -e
+
+            APP_DIR="/opt/myapp-staging"
+
+            sudo install -o myapp -g myapp \
+              /tmp/app.jar.new "$APP_DIR/app.jar.new"
+
+            sudo mv "$APP_DIR/app.jar.new" "$APP_DIR/app.jar"
+
+            sudo systemctl restart myapp-staging
+
+            sleep 10
+
+            curl --fail --silent \
+              http://127.0.0.1:8081/actuator/health
+
+            echo "Staging deployment successful"
+          EOF
