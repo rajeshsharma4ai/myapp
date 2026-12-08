@@ -46,6 +46,7 @@ jobs:
           path: target/*.jar
           if-no-files-found: error
 
+  
   deploy:
     name: Deploy to Staging Server
     needs: build
@@ -67,10 +68,7 @@ jobs:
 
           JAR=$(find artifact -maxdepth 1 -name '*.jar' | head -n 1)
 
-          if [ -z "$JAR" ]; then
-            echo "ERROR: Application JAR not found"
-            exit 1
-          fi
+          test -n "$JAR"
 
           sudo install -o myapp -g myapp \
             "$JAR" "$APP_DIR/app.jar.new"
@@ -85,3 +83,4 @@ jobs:
             http://127.0.0.1:8081/actuator/health
 
           echo "Staging deployment successful"
+
